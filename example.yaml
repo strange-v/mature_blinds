@@ -6,10 +6,6 @@ esphome:
   name: $node_name
   friendly_name: $friendly_name
   min_version: 2026.11.2
-  on_boot:
-    priority: 500  # Enable the shared power stage after the covers configure their drivers.
-    then:
-      - switch.turn_on: drivers_enabled
 
 esp32:
   board: esp32dev
@@ -68,7 +64,7 @@ uart:
   rx_pin: 5
   baud_rate: 115200
 
-# Shared active-low ENN. Keep both drivers enabled for passive braking.
+# Shared active-low ENN for both drivers.
 switch:
   - platform: gpio
     id: drivers_enabled
@@ -77,6 +73,17 @@ switch:
     pin:
       number: GPIO16
       inverted: true
+
+script:
+  - id: disable_drivers_if_idle
+    then:
+      - if:
+          condition:
+            lambda: |-
+              return id(left).current_operation == cover::COVER_OPERATION_IDLE &&
+                     id(right).current_operation == cover::COVER_OPERATION_IDLE;
+          then:
+            - switch.turn_off: drivers_enabled
 
 cover:
   - platform: mature_blinds
@@ -91,13 +98,17 @@ cover:
     address: 0
     r_sense: 0.11
     rms_current: 50
-    hold_current: 0  # 0 = coils shorted (passive brake) at standstill instead of holding with current
+    hold_current: 0
     acceleration: 10000
     speed_in_us: 60
     stall_value: 0
     invert_rotation: false
     full_distance_in_steps: 990000
     homing_gap_in_steps: 5000
+    on_before_start:
+      - switch.turn_on: drivers_enabled
+    on_after_stop:
+      - script.execute: disable_drivers_if_idle
 
   - platform: mature_blinds
     id: right
@@ -111,13 +122,17 @@ cover:
     address: 1
     r_sense: 0.11
     rms_current: 50
-    hold_current: 0  # 0 = coils shorted (passive brake) at standstill instead of holding with current
+    hold_current: 0
     acceleration: 10000
     speed_in_us: 57
     stall_value: 0
     invert_rotation: true
     full_distance_in_steps: 1040000
     homing_gap_in_steps: 5000
+    on_before_start:
+      - switch.turn_on: drivers_enabled
+    on_after_stop:
+      - script.execute: disable_drivers_if_idle
 
 button:
   - platform: template
