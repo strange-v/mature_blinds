@@ -1,6 +1,7 @@
 #pragma once
 
-#include <array>
+#include <atomic>
+#include <optional>
 
 #include "esphome/core/component.h"
 #include "esphome/core/automation.h"
@@ -8,6 +9,7 @@
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esphome/core/preferences.h"
 
 #include "TMCStepper.h"
 #include "FastAccelStepper.h"
@@ -38,8 +40,9 @@ class MatureBlinds : public cover::Cover, public uart::UARTDevice, public Compon
   void set_stall_value(uint8_t v) { stall_value_ = v; };
   void set_speed(uint32_t v) { speed_ = v; };
   void set_acceleration(int32_t v) { acceleration_ = v; };
-  void set_full_distance(uint32_t v) { full_distance_ = v; };
-  void set_homing_gap(uint32_t v) { homing_gap_ = v; };
+  void set_full_distance(int32_t v) { full_distance_ = v; }
+  void set_homing_gap(int32_t v) { homing_gap_ = v; }
+  void set_homing_timeout(uint32_t v) { homing_timeout_ = v; }
   void set_invert_rotation(bool v) { invert_rotation_ = v; };
 
   void add_on_before_start_callback(std::function<void()> callback) {
@@ -54,14 +57,18 @@ class MatureBlinds : public cover::Cover, public uart::UARTDevice, public Compon
   void control(const cover::CoverCall &call) override;
 
  private:
-  float get_current_position();
-  int32_t get_current_steps(float pos);
-  cover::CoverOperation get_operation(float pos);
-  void start_homing_();
-  void end_homing_();
+  enum class Motion : uint8_t { IDLE, MOVING, STOPPING, HOMING_SEEK, HOMING_BACKOFF };
+
+  void move_to_(int32_t target);
+  void publish_position_();
+  void finish_motion_();
+  void stop_motion_();
+  void update_homing_(uint32_t elapsed);
+  void detach_diag_();
+  void fail_homing_(const char *reason);
   static void diag_isr_(MatureBlinds *arg);
-  void init_driver_();
-  void init_stepper_();
+  bool init_driver_();
+  bool init_stepper_();
 
   TMC2209Stepper *driver_{nullptr};
   static FastAccelStepperEngine *engine_;
@@ -69,24 +76,29 @@ class MatureBlinds : public cover::Cover, public uart::UARTDevice, public Compon
 
   float r_sense_{0};
   uint8_t address_{0};
-  uint8_t en_pin_{0};
+  std::optional<uint8_t> en_pin_;
   uint8_t dir_pin_{0};
   uint8_t step_pin_{0};
-  InternalGPIOPin *diag_pin_;
+  InternalGPIOPin *diag_pin_{nullptr};
   uint16_t rms_current_{0};
   uint16_t hold_current_{0};
   uint8_t stall_value_{0};
   uint32_t speed_{0};
   int32_t acceleration_{0};
-  uint32_t full_distance_{0};
-  uint32_t homing_gap_{0};
+  int32_t full_distance_{0};
+  int32_t homing_gap_{0};
+  uint32_t homing_timeout_{0};
   bool invert_rotation_{false};
 
   bool setup_done_{false};
-  bool is_moving_{false};
+  bool calibrated_{false};
+  ESPPreferenceObject position_pref_;
+  Motion motion_{Motion::IDLE};
+  int32_t target_steps_{0};
+  uint32_t homing_started_{0};
   uint32_t last_publish_time_{0};
-  bool is_homing_{false};
-  volatile bool stall_detected_{false};
+  bool diag_attached_{false};
+  std::atomic<bool> stall_detected_{false};
 
   CallbackManager<void()> on_before_start_callback_;
   CallbackManager<void()> on_after_stop_callback_;

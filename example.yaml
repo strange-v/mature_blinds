@@ -5,9 +5,15 @@ substitutions:
 esphome:
   name: $node_name
   friendly_name: $friendly_name
+  min_version: 2026.11.2
+  on_boot:
+    priority: 500  # Enable the shared power stage after the covers configure their drivers.
+    then:
+      - switch.turn_on: drivers_enabled
 
 esp32:
   board: esp32dev
+  toolchain: esp-idf
   framework:
     type: arduino
 
@@ -16,17 +22,17 @@ logger:
 
 api:
   encryption:
-    key: "KEY"
+    key: !secret blinds_api_key
 
-  services:
-    - service: move_down_left
+  actions:
+    - action: move_down_left
       variables:
         value: int
       then:
         - cover.move_down:
             id: left
             value: !lambda 'return value;'
-    - service: move_down_right
+    - action: move_down_right
       variables:
         value: int
       then:
@@ -35,7 +41,8 @@ api:
             value: !lambda 'return value;'
 
 ota:
-  password: "PASSWORD"
+  - platform: esphome
+    encryption:
 
 wifi:
   ssid: !secret wifi_ssid
@@ -43,15 +50,14 @@ wifi:
 
   ap:
     ssid: "Blinds1 Fallback Hotspot"
-    password: "PASSWORD"
+    password: !secret blinds_fallback_password
 
 captive_portal:
 
 external_components:
   - source:
-      type: git
-      url: https://github.com/strange-v/mature_blinds
-      ref: main
+      type: local
+      path: components
     components: [ mature_blinds ]
 
 status_led:
@@ -62,17 +68,20 @@ uart:
   rx_pin: 5
   baud_rate: 115200
 
-output:
+# Shared active-low ENN. Keep both drivers enabled for passive braking.
+switch:
   - platform: gpio
-    pin: 16
-    id: en_pin
-    inverted: true
+    id: drivers_enabled
+    internal: true
+    restore_mode: ALWAYS_OFF
+    pin:
+      number: GPIO16
+      inverted: true
 
 cover:
   - platform: mature_blinds
     id: left
     name: Left Blinds
-    # en_pin: 16
     dir_pin: 17
     step_pin: 25
     diag_pin:
@@ -89,22 +98,10 @@ cover:
     invert_rotation: false
     full_distance_in_steps: 990000
     homing_gap_in_steps: 5000
-    on_before_start:
-      then:
-        lambda: |-
-          id(en_pin).turn_on();
-    on_after_stop:
-      then:
-        - delay: 5s
-        - lambda: |-
-            if (id(left).current_operation == COVER_OPERATION_IDLE && id(right).current_operation == COVER_OPERATION_IDLE) {
-              id(en_pin).turn_off();
-            }
 
   - platform: mature_blinds
     id: right
     name: Right Blinds
-    # en_pin: 16
     dir_pin: 18
     step_pin: 23
     diag_pin:
@@ -121,16 +118,6 @@ cover:
     invert_rotation: true
     full_distance_in_steps: 1040000
     homing_gap_in_steps: 5000
-    on_before_start:
-      then:
-        lambda: |-
-          id(en_pin).turn_on();
-    on_after_stop:
-      then:
-        lambda: |-
-          if (id(left).current_operation == COVER_OPERATION_IDLE && id(right).current_operation == COVER_OPERATION_IDLE) {
-            id(en_pin).turn_off();
-          }
 
 button:
   - platform: template
